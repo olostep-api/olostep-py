@@ -948,7 +948,7 @@ class Crawl:
         # Explicitly set all fields from response
         self.id: str = response.id
         self.object: str = response.object
-        self.status: CrawlResponseStatus = response.status
+        self.status: CrawlResponseStatus | str = response.status
         self.created: int = response.created
         self.start_date: str = response.start_date
         self.start_url: str = response.start_url
