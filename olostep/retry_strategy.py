@@ -13,9 +13,10 @@ class RetryStrategy:
     temporary network issues, rate limits, and other transient failures gracefully.
 
     Attributes:
-        max_retries: Maximum number of retry attempts (default: 5).
-            The total number of attempts will be max_retries (first attempt is not counted).
+        max_retries: Number of retries after the first attempt (default: 5).
+            The total number of attempts is 1 + max_retries.
             For example, max_retries=5 means up to 6 total attempts (1 initial + 5 retries).
+            max_retries=0 sends the request once and never retries.
 
         initial_delay: Initial delay in seconds before the first retry (default: 2.0).
             This value is doubled for each subsequent retry using exponential backoff.

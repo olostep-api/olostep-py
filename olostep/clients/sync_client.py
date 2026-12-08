@@ -396,6 +396,7 @@ class _SyncStateProxy:
                 async def _fresh_call():
                     async with AsyncOlostep(
                         api_key=self._sync_client._api_key,
+                        retry_strategy=self._sync_client._retry_strategy,
                         _base_url=self._sync_client._base_url,
                         _transport=self._sync_client._transport,
                     ) as fresh_client:
@@ -480,6 +481,7 @@ class _SyncStateProxy:
                     async def _collect_all():
                         async with AsyncOlostep(
                             api_key=self._sync_client._api_key,
+                            retry_strategy=self._sync_client._retry_strategy,
                             _base_url=self._sync_client._base_url,
                             _transport=self._sync_client._transport,
                         ) as fresh_client:

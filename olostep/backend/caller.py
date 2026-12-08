@@ -494,9 +494,12 @@ class EndpointCaller:
             body_params=body_params,
         )
 
-        for attempt in range(self._retry_strategy.max_retries):
+        # One initial attempt plus max_retries retries. max_retries=0 still
+        # sends the request once and simply never retries.
+        total_attempts = self._retry_strategy.max_retries + 1
+        for attempt in range(total_attempts):
             logger.info(
-                f"Calling '{contract.name}' (attempt {attempt + 1}/{self._retry_strategy.max_retries})."
+                f"Calling '{contract.name}' (attempt {attempt + 1}/{total_attempts})."
             )
 
             try:
@@ -507,14 +510,14 @@ class EndpointCaller:
                     body_params=processed_params["body_params"],
                 )
             except OlostepServerError_TemporaryIssue:
-                if attempt < self._retry_strategy.max_retries - 1:
+                if attempt < self._retry_strategy.max_retries:
                     delay = self._retry_strategy.calculate_delay(attempt)
                     logger.debug(f"Temporary issue, retrying in {delay:.2f}s")
                     await asyncio.sleep(delay)
                     continue
                 raise
             except OlostepServerError_NoResultInResponse:
-                if validate_request and attempt < self._retry_strategy.max_retries - 1:
+                if validate_request and attempt < self._retry_strategy.max_retries:
                     delay = self._retry_strategy.calculate_delay(attempt)
                     logger.debug(f"No result in response, retrying in {delay:.2f}s")
                     await asyncio.sleep(delay)
@@ -522,7 +525,7 @@ class EndpointCaller:
                 raise
             except OlostepServerError_RequestUnprocessable:
                 # The API seems to have sporadic validations errors. If we have validated the request client side, we can retry.
-                if validate_request and attempt < self._retry_strategy.max_retries - 1:
+                if validate_request and attempt < self._retry_strategy.max_retries:
                     delay = self._retry_strategy.calculate_delay(attempt)
                     logger.debug(
                         f"Request unprocessable error, but request was validated client side (should be valid). Retrying in {delay:.2f}s"
