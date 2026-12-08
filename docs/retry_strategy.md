@@ -8,7 +8,7 @@ The `RetryStrategy` class controls how the Olostep SDK handles transient API err
 
 By default, the SDK uses the following retry configuration:
 
-- **Max retries**: 5 attempts
+- **Max retries**: 5 retries after the first attempt (6 total attempts)
 - **Initial delay**: 2 seconds
 - **Backoff**: Exponential (2^attempt)
 - **Jitter**: 10-90% of delay (randomized)
@@ -20,8 +20,11 @@ This means:
 - Attempt 3: ~4-7.2s delay
 - Attempt 4: ~8-14.4s delay
 - Attempt 5: ~16-28.8s delay
+- Attempt 6: ~32-57.6s delay
 
-Maximum duration: ~57 seconds for all retries (worst case)
+Maximum duration: ~118 seconds for all retries (worst case)
+
+With `max_retries=0` the SDK still sends the request once; it only disables the retries.
 
 ## Custom Configuration
 
