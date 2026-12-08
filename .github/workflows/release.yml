@@ -1,13 +1,16 @@
-# Publishes https://pypi.org/project/olostep/
+# Publishes https://pypi.org/project/olostep/ with PyPI trusted publishing (OIDC); no PyPI token is stored.
+#
+# One-time setup: the owner of the PyPI project adds this repository and workflow as a
+# trusted publisher on pypi.org (Manage project -> Publishing):
+#   owner: olostep-api, repository: olostep-py, workflow: release.yml, environment: (empty)
 #
 # Release flow:
 #   1. Bump "version" in pyproject.toml (and olostep/config.py VERSION) in a PR.
 #   2. Merge the PR to main.
 #   3. This workflow runs on the push to main, sees the new version is not yet
-#      on PyPI, builds, publishes, and tags vX.Y.Z.
-#   Merges that do not change the version publish nothing.
-#
-# Setup (one time): repo secret PYPI_API_TOKEN (PyPI project token).
+#      on PyPI, runs the tests, builds, publishes, and tags vX.Y.Z.
+#   Merges that do not change the version publish nothing, and a release is
+#   only published when the tests pass.
 
 name: Publish to PyPI
 
@@ -17,12 +20,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # needed to push the release tag
+  contents: read
 
 jobs:
-  publish:
-    name: Build and publish to PyPI
+  check:
+    name: Check whether this version needs publishing
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      version: ${{ steps.check.outputs.version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -52,18 +58,87 @@ jobs:
             echo "olostep $VERSION is new - will publish"
           fi
 
+  test:
+    name: Run tests (release gate)
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Poetry
+        run: |
+          curl -sSL https://install.python-poetry.org | python3 -
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Configure Poetry
+        run: |
+          poetry config virtualenvs.create true
+          poetry config virtualenvs.in-project true
+
+      - name: Load cached venv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
+
+      - name: Install dependencies
+        run: poetry install
+
+      - name: Lint with ruff
+        run: poetry run ruff check olostep/
+
+      - name: Run contract, unit, and docs tests
+        env:
+          OLOSTEP_API_KEY: ${{ secrets.OLOSTEP_API_KEY }}
+        run: poetry run pytest -n 16 --reruns 3 --reruns-delay 1 tests/api_contracts/as_is tests/unit tests/docs_commands
+
+      - name: Run sync client integration tests
+        env:
+          OLOSTEP_API_KEY: ${{ secrets.OLOSTEP_API_KEY }}
+        run: poetry run pytest -n 16 --reruns 3 --reruns-delay 1 tests/integration/test_sync_client_api.py
+
+      - name: Run async client integration tests
+        env:
+          OLOSTEP_API_KEY: ${{ secrets.OLOSTEP_API_KEY }}
+        run: poetry run pytest -n 16 --reruns 3 --reruns-delay 1 tests/integration/test_async_client_api.py
+
+  publish:
+    name: Build and publish to PyPI
+    needs: [check, test]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # trusted publishing (OIDC); no stored PyPI token
+      contents: write # needed to push the release tag
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Poetry
+        run: |
+          curl -sSL https://install.python-poetry.org | python3 -
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
       - name: Build package
-        if: steps.check.outputs.publish == 'true'
         run: poetry build
 
       - name: Publish to PyPI
-        if: steps.check.outputs.publish == 'true'
-        env:
-          POETRY_PYPI_TOKEN_PYPI: ${{ secrets.PYPI_API_TOKEN }}
-        run: poetry publish
+        uses: pypa/gh-action-pypi-publish@release/v1
 
       - name: Tag the release
-        if: steps.check.outputs.publish == 'true'
         run: |
-          git tag "v${{ steps.check.outputs.version }}"
-          git push origin "v${{ steps.check.outputs.version }}"
+          git tag "v${{ needs.check.outputs.version }}"
+          git push origin "v${{ needs.check.outputs.version }}"
