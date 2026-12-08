@@ -2,9 +2,15 @@ from __future__ import annotations
 
 import json
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any, Callable
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BeforeValidator,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # =============================================================================
 # RESPONSE MODELS
@@ -24,9 +30,31 @@ class Status(str, Enum):
 
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
+    FAILED = "failed"
 
     def __str__(self) -> str:
         return self.value
+
+
+def _known_status_or_text(enum_cls: type[Enum]) -> Callable[[Any], Any]:
+    """Return a before-validator that maps known values to the enum and keeps
+    unknown values as they are (the ``str`` side of the union accepts them).
+
+    The API can introduce new status values at any time. A new status must
+    never make the SDK raise a validation error instead of returning the job.
+    """
+
+    def coerce(v: Any) -> Any:
+        try:
+            return enum_cls(v)
+        except (KeyError, ValueError, TypeError):
+            return v
+
+    return coerce
+
+
+# Known statuses become enum members; unknown statuses stay plain text.
+LenientStatus = Annotated[Status | str, BeforeValidator(_known_status_or_text(Status))]
 
 
 # =============================================================================
@@ -134,7 +162,7 @@ class BatchCreateResponse(OlostepResponseBaseModel):
     # model_config = ConfigDict(extra='allow')  # Allow extra fields from API
     id: str
     object: str = "batch"
-    status: Status
+    status: LenientStatus
     created: int  # unix timestamp
     total_urls: int
     number_retried: int | None = None
@@ -169,7 +197,7 @@ class BatchInfoResponse(OlostepResponseBaseModel):
     id: str
     # batch_id: str # same as id, undocumented in the docs, will be accepted but suppressed by the client
     object: str = "batch"
-    status: Status
+    status: LenientStatus
     created: int
     total_urls: int
     completed_urls: int
@@ -211,6 +239,12 @@ class BatchItemsResponseStatus(str, Enum):
     IN_PROGRESS = "in_progress"
 
 
+LenientBatchItemsStatus = Annotated[
+    BatchItemsResponseStatus | str,
+    BeforeValidator(_known_status_or_text(BatchItemsResponseStatus)),
+]
+
+
 class BatchItemsResponseListItem(OlostepResponseBaseModel):
     """Basic batch item info from GET /batches/{id}/items."""
 
@@ -224,7 +258,7 @@ class BatchItemsResponse(OlostepResponseBaseModel):
 
     id: str
     object: str = "batch"
-    status: BatchItemsResponseStatus
+    status: LenientBatchItemsStatus
     items: list[BatchItemsResponseListItem]
     items_count: int
     cursor: int | None = None
@@ -246,13 +280,19 @@ class CrawlResponseStatus(str, Enum):
         return self.value
 
 
+LenientCrawlStatus = Annotated[
+    CrawlResponseStatus | str,
+    BeforeValidator(_known_status_or_text(CrawlResponseStatus)),
+]
+
+
 # Crawls - Response Models
 class CreateCrawlResponse(OlostepResponseBaseModel):
     """Response from POST /v1/crawls (create crawl)."""
 
     id: str
     object: str = "crawl"
-    status: CrawlResponseStatus
+    status: LenientCrawlStatus
     created: int
     start_date: str
     start_url: str
@@ -368,7 +408,7 @@ class CrawlPagesResponse(OlostepResponseBaseModel):
 
     id: str
     object: str = "crawl"
-    status: Status
+    status: LenientStatus
     search_query: str | None = None
     pages_count: int
     pages: list[CrawlPagesResponseListItem]
