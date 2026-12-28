@@ -4,11 +4,14 @@ Site mapping operations.
 
 from __future__ import annotations
 
+from typing import Any, Literal
+
 from .._log import get_logger
-from ..backend.api_endpoints import MAP_CREATE
+from ..backend.api_endpoints import MAP_CREATE, MAP_UPDATE_METADATA
 from ..backend.caller import EndpointCaller
 from ..frontend.client_state import Sitemap
 from ..frontend.input_coersion import coerce_to_list
+from ..models.common import MetadataUpdateInput
 from ..models.response import MapResponse
 
 logger = get_logger("frontend.map_menu")
@@ -35,6 +38,7 @@ class SitemapMenu:
         include_subdomain: bool | None = None,
         include_urls: list[str] | str | None = None,
         exclude_urls: list[str] | str | None = None,
+        metadata: dict[str, Any] | Literal[""] | None = None,
         validate_request: bool | None = None,
     ) -> Sitemap:
         """Create a site map with smart input coercion.
@@ -55,6 +59,7 @@ class SitemapMenu:
                 Supports glob patterns like "/blog/**".
             exclude_urls: URL patterns to exclude (string or list of strings).
                 Supports glob patterns like "/admin/**".
+            metadata: Custom key/value labels for this map.
             validate_request: Override the global validation setting for this request.
                 If None, uses the instance's default validation setting.
 
@@ -87,7 +92,7 @@ class SitemapMenu:
             self._validate_request if validate_request is None else validate_request
         )
 
-        body_params = {
+        body_params: dict[str, Any] = {
             "url": url,
             "search_query": search_query,
             "top_n": top_n,
@@ -95,6 +100,8 @@ class SitemapMenu:
             "include_urls": coerce_to_list(include_urls),
             "exclude_urls": coerce_to_list(exclude_urls),
         }
+        if metadata is not None:
+            body_params["metadata"] = metadata
 
         res: MapResponse = await self._caller.invoke(
             MAP_CREATE, body_params=body_params, validate_request=validate_request
@@ -103,3 +110,14 @@ class SitemapMenu:
         return Sitemap(self._caller, res, url)
 
     __call__ = create  # shorthand for create
+
+    async def update_metadata(
+        self, map_id: str, metadata: MetadataUpdateInput
+    ) -> Sitemap:
+        """Merge or clear metadata on the map. Pass ``None`` or ``""`` to clear."""
+        res: MapResponse = await self._caller.invoke(
+            MAP_UPDATE_METADATA,
+            path_params={"map_id": map_id},
+            body_params={"metadata": metadata},
+        )
+        return Sitemap(self._caller, res, res.url)

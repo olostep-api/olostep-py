@@ -4,12 +4,12 @@ Scraping operations with rich IDE support and smart input coercion.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import HttpUrl
 
 from .._log import get_logger
-from ..backend.api_endpoints import SCRAPE_GET, SCRAPE_URL
+from ..backend.api_endpoints import SCRAPE_GET, SCRAPE_UPDATE_METADATA, SCRAPE_URL
 from ..backend.caller import EndpointCaller
 from ..frontend.client_state import ScrapeResult
 from ..frontend.input_coersion import (
@@ -18,6 +18,7 @@ from ..frontend.input_coersion import (
     coerce_to_list,
     coerce_to_string,
 )
+from ..models.common import MetadataUpdateInput
 from ..models.request import (
     ClickAction,
     Country,
@@ -71,7 +72,7 @@ class ScrapeMenu:
         links_on_page: LinksOnPage | dict[str, Any] | None = None,
         screen_size: ScreenSize | dict[str, int] | str | None = None,
         storage: dict[str, str] | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | Literal[""] | None = None,
         validate_request: bool | None = None,
     ) -> ScrapeResult:
         """Scrape a URL with rich type hints and smart input coercion.
@@ -111,7 +112,7 @@ class ScrapeMenu:
                 results for 30 days. Allowed values: ``"7d"``, ``"10d"``, ``"30d"``,
                 ``"60d"``, ``"90d"``, ``"180d"``, ``"365d"``, ``"never"``.
                 Defaults to ``"7d"`` when omitted.
-            metadata: Custom metadata to associate with the scrape (not yet supported by API).
+            metadata: Custom metadata to associate with the scrape.
             validate_request: Override the global validation setting for this request.
                 If None, uses the instance's default validation setting.
 
@@ -143,7 +144,7 @@ class ScrapeMenu:
         if url is None:
             raise ValueError("Either 'url' or 'url_to_scrape' parameter must be provided.")
 
-        body_params = {
+        body_params: dict[str, Any] = {
             "url_to_scrape": url,
             "formats": coerce_to_list(formats),
             "country": coerce_country(country),
@@ -158,8 +159,9 @@ class ScrapeMenu:
             "links_on_page": links_on_page,
             "screen_size": coerce_to_key_in_dict(screen_size, "screen_type"),
             "storage": storage,
-            "metadata": metadata,
         }
+        if metadata is not None:
+            body_params["metadata"] = metadata
 
         # local validation setting overrides global validation setting
         validate_request = (
@@ -173,6 +175,17 @@ class ScrapeMenu:
         return ScrapeResult(res)
 
     __call__ = create  # shorthand for create
+
+    async def update_metadata(
+        self, scrape_id: str, metadata: MetadataUpdateInput
+    ) -> ScrapeResult:
+        """Merge or clear metadata on the scrape. Pass ``None`` or ``""`` to clear."""
+        res: GetScrapeResponse = await self._caller.invoke(
+            SCRAPE_UPDATE_METADATA,
+            path_params={"scrape_id": scrape_id},
+            body_params={"metadata": metadata},
+        )
+        return ScrapeResult(res)
 
     async def get(self, scrape_id: str) -> ScrapeResult:
         """Get an existing scrape result by ID.

@@ -470,6 +470,32 @@ logger.setLevel(logging.INFO)  # Use DEBUG for verbose output
 
 **Log Levels**: `INFO` (recommended), `DEBUG` (verbose), `WARNING`, `ERROR`
 
+### Webhooks and Metadata
+
+Manage webhook destinations, rotate signing secrets, inspect deliveries, and merge or clear customer metadata across resources:
+
+```python
+from olostep import Olostep
+
+client = Olostep(api_key="YOUR_API_KEY")
+
+hook = client.webhooks.create(
+    "https://example.com/webhooks",
+    enabled_events=["batch.completed", "crawl.completed"],
+    description="Production webhook",
+    metadata={"env": "prod"},
+)
+
+# Clear a description or rotate the signing secret
+client.webhooks.update(hook.id, description=None)
+rotated = client.webhooks.rotate_secret(hook.id, expire_previous_after=3600)
+deliveries = client.webhooks.list_deliveries(webhook_id=hook.id, limit=10)
+
+# Update or clear metadata on scrapes, batches, crawls, maps, answers, and searches
+client.scrapes.update_metadata("scrape_123", {"env": "staging", "old_key": None})
+client.batches.update_metadata("batch_123", None)
+```
+
 ## Configuration
 
 ### Environment Variables

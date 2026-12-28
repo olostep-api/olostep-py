@@ -41,6 +41,11 @@ from ..models.response import (
     MonitorResponse,
     RetrieveResponse,
     SearchesResponse,
+    WebhookDeleteResponse,
+    WebhookDeliveryListResponse,
+    WebhookDeliveryResponse,
+    WebhookListResponse,
+    WebhookResponse,
 )
 
 logger = get_logger("frontend.client_state")
@@ -256,6 +261,9 @@ class SearchesResult:
         query: The original search query
         credits_consumed: Total credits billed for this search (search + any scrapes)
         links: List of result links (each with url/title/description and optional content)
+        people: Rows returned by a people search
+        companies: Rows returned by a companies search
+        parameters: Filters reported by the server, when present
         json_content: Inline JSON payload (when present)
         json_hosted_url: Hosted JSON URL (use when size_exceeded is True)
         size_exceeded: True when inline content exceeded 9MB and was offloaded
@@ -279,6 +287,9 @@ class SearchesResult:
         self.json_hosted_url = result.json_hosted_url
         self.size_exceeded = bool(result.size_exceeded) if result.size_exceeded is not None else False
         self.links = [link.model_dump() for link in (result.links or [])]
+        self.people = result.people or []
+        self.companies = result.companies or []
+        self.parameters = result.parameters
 
     def __repr__(self) -> str:
         """Return a string representation of the SearchesResult."""
@@ -456,6 +467,7 @@ class BatchInfo:
         """
         # Copy fields from response to reduce dependency
         self.id = response.id
+        self.metadata = response.metadata or {}
         self.status = response.status
         self.created = response.created
         self.total_urls = response.total_urls
@@ -529,6 +541,7 @@ class Batch:
         self._caller = caller
         # Copy fields from response to reduce dependency
         self.id = response.id
+        self.metadata = response.metadata or {}
         self.status = str(response.status)
         self.created = response.created
         self.total_urls = response.total_urls
@@ -855,6 +868,7 @@ class CrawlInfo:
         """
         # Copy fields from response to reduce dependency
         self.id = response.id
+        self.metadata = response.metadata or {}
         self.status = str(response.status)
         self.created = response.created  # start of crawl
         self.pages_count = response.pages_count
@@ -947,10 +961,11 @@ class Crawl:
         self._caller = caller
         # Explicitly set all fields from response
         self.id: str = response.id
+        self.metadata = response.metadata or {}
         self.object: str = response.object
         self.status: CrawlResponseStatus = response.status
         self.created: int = response.created
-        self.start_date: str = response.start_date
+        self.start_date: str | None = response.start_date
         self.start_url: str = response.start_url
         self.max_pages: int | None = response.max_pages
         self.max_depth: int | None = response.max_depth
@@ -1206,7 +1221,9 @@ class Sitemap:
         cursor: Pagination cursor for retrieving more URLs (if available).
     """
 
-    def __init__(self, caller: EndpointCaller, response: MapResponse, url: str) -> None:
+    def __init__(
+        self, caller: EndpointCaller, response: MapResponse, url: str | None
+    ) -> None:
         """Initialize Sitemap from API response.
 
         Args:
@@ -1222,6 +1239,7 @@ class Sitemap:
         self._caller = caller
         # Copy fields from response to reduce dependency
         self.id = response.id or ""
+        self.metadata = response.metadata or {}
         self._initial_urls = response.urls
         self.initial_urls_count = response.urls_count
         self.cursor = response.cursor or ""
@@ -1279,6 +1297,12 @@ class Sitemap:
             if not current_sitemap.cursor:
                 logger.debug("Pagination for sitemap complete: no more URLs")
                 break
+
+            if not current_sitemap._original_url:
+                raise ValueError(
+                    "The metadata update omitted the map URL. "
+                    "Use the original sitemap to fetch subsequent pages."
+                )
 
             # Fetch next batch using cursor and original URL
             logger.debug(
@@ -1438,3 +1462,65 @@ def _format_time_delta(timestamp: int) -> str:
             return f"{delta.seconds}s ago"
     except (ValueError, OSError):
         return "invalid"
+
+
+class WebhookResult:
+    def __init__(self, response: WebhookResponse) -> None:
+        self.id = response.id
+        self.object = response.object
+        self.url = response.url
+        self.description = response.description
+        self.enabled_events = response.enabled_events
+        self.status = response.status
+        self.metadata = response.metadata
+        self.created = response.created
+        self.updated = response.updated
+        self.previous_secret_expires = response.previous_secret_expires
+        self.secret = response.secret
+
+    def __repr__(self) -> str:
+        return (
+            f"WebhookResult(id={self.id!r}, url={self.url!r}, "
+            f"status={self.status!r}, enabled_events={self.enabled_events!r})"
+        )
+
+
+class WebhookListResult:
+    def __init__(self, response: WebhookListResponse) -> None:
+        self.items = [WebhookResult(item) for item in response.items]
+        self.has_more = response.has_more
+        self.cursor = response.cursor
+
+
+class WebhookDeleteResult:
+    def __init__(self, response: WebhookDeleteResponse) -> None:
+        self.id = response.id
+        self.object = response.object
+        self.deleted = response.deleted
+
+
+class WebhookDeliveryResult:
+    def __init__(self, response: WebhookDeliveryResponse) -> None:
+        self.id = response.id
+        self.object = response.object
+        self.event_id = response.event_id
+        self.event_type = response.event_type
+        self.webhook_id = response.webhook_id
+        self.resource_id = response.resource_id
+        self.status = response.status
+        self.test = response.test
+        self.retry_of = response.retry_of
+        self.attempt_count = response.attempt_count
+        self.next_retry = response.next_retry
+        self.created = response.created
+        self.completed = response.completed
+        self.url = response.url
+        self.payload = response.payload
+        self.attempts = response.attempts
+
+
+class WebhookDeliveryListResult:
+    def __init__(self, response: WebhookDeliveryListResponse) -> None:
+        self.items = [WebhookDeliveryResult(item) for item in response.items]
+        self.has_more = response.has_more
+        self.cursor = response.cursor
