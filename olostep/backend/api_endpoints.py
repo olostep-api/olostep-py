@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import quote
 
 from ..models.request import (
     AnswersGetRequest,
@@ -57,6 +58,11 @@ from ..models.response import (
     RetrieveResponse,
     # Searches
     SearchesResponse,
+    WebhookDeleteResponse,
+    WebhookDeliveryListResponse,
+    WebhookDeliveryResponse,
+    WebhookListResponse,
+    WebhookResponse,
 )
 
 Method = Literal["GET", "POST", "PUT", "DELETE", "PATCH"]
@@ -84,6 +90,7 @@ class EndpointContract:
     # IO models (backend validation only)
     response_model: type[Any]
     request_model: type[Any] | None = None
+    supports_idempotency_key: bool = False
 
     # Optional examples for docs/SDK help
     examples: list[dict[str, Any]] = field(default_factory=list)
@@ -92,8 +99,11 @@ class EndpointContract:
         self,
         path_params: dict[str, Any] | None = None,
     ) -> str:
-        path_params = path_params or {}
-        formatted_path = self.path.format(**path_params)
+        encoded = {
+            key: quote(str(value), safe="")
+            for key, value in (path_params or {}).items()
+        }
+        formatted_path = self.path.format(**encoded)
         formatted_path = formatted_path.rstrip("/")
         formatted_path = formatted_path.lstrip("/")
         return formatted_path
@@ -594,6 +604,191 @@ MONITOR_EVENTS = EndpointContract(
 
 
 # =============================================================================
+# WEBHOOKS
+# =============================================================================
+
+WEBHOOK_CREATE = EndpointContract(
+    key=("webhook", "create"),
+    name="Create a webhook",
+    description="Register a destination and return its initial signing secret.",
+    method="POST",
+    path="/webhooks",
+    request_model=None,
+    response_model=WebhookResponse,
+    supports_idempotency_key=True,
+)
+
+WEBHOOK_LIST = EndpointContract(
+    key=("webhook", "list"),
+    name="List webhooks",
+    description="Return a page of webhook destinations without signing secrets.",
+    method="GET",
+    path="/webhooks",
+    request_model=None,
+    response_model=WebhookListResponse,
+)
+
+WEBHOOK_LIST_DELIVERIES = EndpointContract(
+    key=("webhook", "list_deliveries"),
+    name="List webhook deliveries",
+    description="Filter delivery summaries by event, destination, status, or creation time.",
+    method="GET",
+    path="/webhooks/deliveries",
+    request_model=None,
+    response_model=WebhookDeliveryListResponse,
+)
+
+WEBHOOK_GET_DELIVERY = EndpointContract(
+    key=("webhook", "get_delivery"),
+    name="Retrieve a webhook delivery",
+    description="Retrieve a delivery with its payload and attempt history.",
+    method="GET",
+    path="/webhooks/deliveries/{delivery_id}",
+    request_model=None,
+    response_model=WebhookDeliveryResponse,
+)
+
+WEBHOOK_RETRY_DELIVERY = EndpointContract(
+    key=("webhook", "retry_delivery"),
+    name="Retry a webhook delivery",
+    description="Request a new delivery linked to the original attempt.",
+    method="POST",
+    path="/webhooks/deliveries/{delivery_id}/retry",
+    request_model=None,
+    response_model=WebhookDeliveryResponse,
+    supports_idempotency_key=True,
+)
+
+WEBHOOK_GET = EndpointContract(
+    key=("webhook", "get"),
+    name="Retrieve a webhook",
+    description="Read the settings of a single webhook destination.",
+    method="GET",
+    path="/webhooks/{webhook_id}",
+    request_model=None,
+    response_model=WebhookResponse,
+)
+
+WEBHOOK_UPDATE = EndpointContract(
+    key=("webhook", "update"),
+    name="Update a webhook",
+    description="Change destination settings and merge supplied metadata.",
+    method="POST",
+    path="/webhooks/{webhook_id}",
+    request_model=None,
+    response_model=WebhookResponse,
+    supports_idempotency_key=True,
+)
+
+WEBHOOK_DELETE = EndpointContract(
+    key=("webhook", "delete"),
+    name="Delete a webhook",
+    description="Delete a destination and return its deletion confirmation.",
+    method="DELETE",
+    path="/webhooks/{webhook_id}",
+    request_model=None,
+    response_model=WebhookDeleteResponse,
+    supports_idempotency_key=True,
+)
+
+WEBHOOK_ROTATE_SECRET = EndpointContract(
+    key=("webhook", "rotate_secret"),
+    name="Rotate the signing secret",
+    description="Issue a new signing secret with an optional overlap period.",
+    method="POST",
+    path="/webhooks/{webhook_id}/rotate-secret",
+    request_model=None,
+    response_model=WebhookResponse,
+    supports_idempotency_key=True,
+)
+
+WEBHOOK_EXPIRE_PREVIOUS_SECRET = EndpointContract(
+    key=("webhook", "expire_previous_secret"),
+    name="Expire the previous signing secret",
+    description="End the overlap period for the previous signing secret immediately.",
+    method="POST",
+    path="/webhooks/{webhook_id}/expire-previous-secret",
+    request_model=None,
+    response_model=WebhookResponse,
+    supports_idempotency_key=True,
+)
+
+WEBHOOK_TEST = EndpointContract(
+    key=("webhook", "test"),
+    name="Send a test event",
+    description="Send a test event and return the delivery summary.",
+    method="POST",
+    path="/webhooks/{webhook_id}/test",
+    request_model=None,
+    response_model=WebhookDeliveryResponse,
+    supports_idempotency_key=True,
+)
+
+
+# Metadata updates
+
+SCRAPE_UPDATE_METADATA = EndpointContract(
+    key=("scrape", "update_metadata"),
+    name="Update scrape metadata",
+    description="Merge metadata keys and return the updated scrape.",
+    method="POST",
+    path="/scrapes/{scrape_id}",
+    request_model=None,
+    response_model=GetScrapeResponse,
+)
+
+BATCH_UPDATE_METADATA = EndpointContract(
+    key=("batch", "update_metadata"),
+    name="Update batch metadata",
+    description="Merge metadata keys and return the updated batch.",
+    method="POST",
+    path="/batches/{batch_id}",
+    request_model=None,
+    response_model=BatchCreateResponse,
+)
+
+CRAWL_UPDATE_METADATA = EndpointContract(
+    key=("crawl", "update_metadata"),
+    name="Update crawl metadata",
+    description="Merge metadata keys and return the updated crawl.",
+    method="POST",
+    path="/crawls/{crawl_id}",
+    request_model=None,
+    response_model=CreateCrawlResponse,
+)
+
+MAP_UPDATE_METADATA = EndpointContract(
+    key=("map", "update_metadata"),
+    name="Update map metadata",
+    description="Merge metadata keys and return the updated map.",
+    method="POST",
+    path="/maps/{map_id}",
+    request_model=None,
+    response_model=MapResponse,
+)
+
+ANSWERS_UPDATE_METADATA = EndpointContract(
+    key=("answers", "update_metadata"),
+    name="Update answer metadata",
+    description="Merge metadata keys and return the updated answer.",
+    method="POST",
+    path="/answers/{answer_id}",
+    request_model=None,
+    response_model=AnswersResponse,
+)
+
+SEARCHES_UPDATE_METADATA = EndpointContract(
+    key=("searches", "update_metadata"),
+    name="Update search metadata",
+    description="Merge metadata keys and return the updated search.",
+    method="POST",
+    path="/searches/{search_id}",
+    request_model=None,
+    response_model=SearchesResponse,
+)
+
+
+# =============================================================================
 # REGISTRY
 # =============================================================================
 
@@ -622,5 +817,22 @@ CONTRACTS: dict[tuple[str, str], EndpointContract] = {
         MONITOR_PAUSE,
         MONITOR_RESUME,
         MONITOR_EVENTS,
+        WEBHOOK_CREATE,
+        WEBHOOK_LIST,
+        WEBHOOK_LIST_DELIVERIES,
+        WEBHOOK_GET_DELIVERY,
+        WEBHOOK_RETRY_DELIVERY,
+        WEBHOOK_GET,
+        WEBHOOK_UPDATE,
+        WEBHOOK_DELETE,
+        WEBHOOK_ROTATE_SECRET,
+        WEBHOOK_EXPIRE_PREVIOUS_SECRET,
+        WEBHOOK_TEST,
+        SCRAPE_UPDATE_METADATA,
+        BATCH_UPDATE_METADATA,
+        CRAWL_UPDATE_METADATA,
+        MAP_UPDATE_METADATA,
+        ANSWERS_UPDATE_METADATA,
+        SEARCHES_UPDATE_METADATA,
     ]
 }

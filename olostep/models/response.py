@@ -131,6 +131,7 @@ class Parser(OlostepResponseBaseModel):
 class BatchCreateResponse(OlostepResponseBaseModel):
     """Response from POST /batches (create batch)."""
 
+    metadata: dict[str, Any] | None = None
     # model_config = ConfigDict(extra='allow')  # Allow extra fields from API
     id: str
     object: str = "batch"
@@ -146,7 +147,7 @@ class BatchCreateResponse(OlostepResponseBaseModel):
     batch_country: Country | None = Field(
         default=None, validation_alias=AliasChoices("country", "batch_country")
     )
-    start_date: str
+    start_date: str | None = None
 
     @field_validator("batch_parser", mode="after")
     @classmethod
@@ -166,6 +167,7 @@ class BatchCreateResponse(OlostepResponseBaseModel):
 class BatchInfoResponse(OlostepResponseBaseModel):
     """Response from GET /batches/{id} (get batch info)."""
 
+    metadata: dict[str, Any] | None = None
     id: str
     # batch_id: str # same as id, undocumented in the docs, will be accepted but suppressed by the client
     object: str = "batch"
@@ -175,7 +177,7 @@ class BatchInfoResponse(OlostepResponseBaseModel):
     completed_urls: int
     number_retried: int
     parser: str | None = None  # The API omits it for batches created without a parser
-    start_date: str
+    start_date: str | None = None
     country: Country | None = None
 
     @field_validator("parser", mode="after")
@@ -250,21 +252,22 @@ class CrawlResponseStatus(str, Enum):
 class CreateCrawlResponse(OlostepResponseBaseModel):
     """Response from POST /v1/crawls (create crawl)."""
 
+    metadata: dict[str, Any] | None = None
     id: str
     object: str = "crawl"
     status: CrawlResponseStatus
     created: int
-    start_date: str
+    start_date: str | None = None
     start_url: str
     max_pages: int | None = None
     max_depth: int | None = None
     exclude_urls: list[str] | None = None
     include_urls: list[str] | None = None
-    include_external: bool
+    include_external: bool = False
     search_query: str | None = None
     top_n: int | None = None
     current_depth: int | None = None
-    pages_count: int
+    pages_count: int = 0
     webhook_url: str | None = None
 
     @field_validator("max_pages", mode="before")
@@ -387,6 +390,9 @@ class CrawlPagesResponse(OlostepResponseBaseModel):
 class MapResponse(OlostepResponseBaseModel):
     """Response from create map (link extraction)."""
 
+    metadata: dict[str, Any] | None = None
+    url: str | None = None
+    created: int | None = None
     urls_count: int
     urls: list[str]
     id: str | None = None
@@ -442,7 +448,7 @@ class AnswersResponse(OlostepResponseBaseModel):
     created: int
     metadata: dict[str, Any] | None = None
     task: str
-    result: AnswersResult
+    result: AnswersResult = Field(default_factory=AnswersResult)
 
 
 # =============================================================================
@@ -470,6 +476,9 @@ class SearchesResult(OlostepResponseBaseModel):
     size_exceeded: bool | None = None
     credits_consumed: int | None = None
     links: list[SearchLink] = []
+    people: list[dict[str, Any]] | None = None
+    companies: list[dict[str, Any]] | None = None
+    parameters: dict[str, Any] | None = None
 
 
 class SearchesResponse(OlostepResponseBaseModel):
@@ -481,7 +490,7 @@ class SearchesResponse(OlostepResponseBaseModel):
     metadata: dict[str, Any] | None = None
     query: str
     credits_consumed: int = 0
-    result: SearchesResult
+    result: SearchesResult = Field(default_factory=SearchesResult)
 
 
 # =============================================================================
@@ -608,3 +617,62 @@ class MonitorEventsResponse(OlostepResponseBaseModel):
     has_more: bool = False
     next_cursor: str | None = None
     total_count: int | None = None
+
+
+# Webhooks
+
+class WebhookResponse(OlostepResponseBaseModel):
+    """A webhook destination. Only creation and rotation return the secret."""
+
+    id: str
+    object: str = "webhook"
+    url: str
+    description: str | None = None
+    enabled_events: list[str]
+    status: str
+    metadata: dict[str, str] = Field(default_factory=dict)
+    created: int
+    updated: int
+    previous_secret_expires: int | None = None
+    secret: str | None = Field(default=None, repr=False)
+
+
+class WebhookListResponse(OlostepResponseBaseModel):
+    object: str = "list"
+    items: list[WebhookResponse]
+    has_more: bool
+    cursor: str | None = None
+
+
+class WebhookDeleteResponse(OlostepResponseBaseModel):
+    id: str
+    object: str = "webhook"
+    deleted: bool
+
+
+class WebhookDeliveryResponse(OlostepResponseBaseModel):
+    """A delivery summary, with extra details on individual lookups."""
+
+    id: str
+    object: str = "webhook_delivery"
+    event_id: str
+    event_type: str
+    webhook_id: str | None = None
+    resource_id: str
+    status: str
+    test: bool
+    retry_of: str | None = None
+    attempt_count: int
+    next_retry: int | None = None
+    created: int
+    completed: int | None = None
+    url: str | None = None
+    payload: dict[str, Any] | None = None
+    attempts: list[dict[str, Any]] | None = None
+
+
+class WebhookDeliveryListResponse(OlostepResponseBaseModel):
+    object: str = "list"
+    items: list[WebhookDeliveryResponse]
+    has_more: bool
+    cursor: str | None = None

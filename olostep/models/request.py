@@ -3,15 +3,19 @@ from __future__ import annotations
 import json
 import warnings
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
+    ConfigDict,
+    Field,
     HttpUrl,
     StrictBool,
     field_validator,
     model_serializer,
     model_validator,
+    with_config,
 )
+from typing_extensions import NotRequired, TypedDict
 
 # =============================================================================
 # REQUEST MODELS
@@ -428,9 +432,7 @@ class ScrapeUrlBodyParams(BodyParams):
     screen_size: ScreenSize | None = None
     storage: ScrapeStorage | None = None
     """Optional storage retention config. Omit to use the default (7 days)."""
-    metadata: dict[str, Any] | None = (
-        None  # Docs mention that this is not yet supported
-    )
+    metadata: dict[str, Any] | Literal[""] | None = None
 
     @field_validator("wait_before_scraping")
     @classmethod
@@ -540,6 +542,7 @@ class BatchItem(OlostepBaseModel):
 class BatchStartBodyParams(BodyParams):
     """Body parameters for POST /batches."""
 
+    metadata: dict[str, Any] | Literal[""] | None = None
     items: list[BatchItem]
     country: Country | None = None
     parser: Parser | None = None
@@ -705,6 +708,7 @@ class BatchItemsRequest(BaseRequestModel):
 class CrawlStartBodyParams(BodyParams):
     """Body parameters for POST /crawls."""
 
+    metadata: dict[str, Any] | Literal[""] | None = None
     start_url: HttpUrl
     max_pages: int | None = None
     include_urls: list[str] | None = None
@@ -877,6 +881,7 @@ class CrawlPagesRequest(BaseRequestModel):
 class MapCreateBodyParams(BodyParams):
     """Body parameters for POST /maps."""
 
+    metadata: dict[str, Any] | Literal[""] | None = None
     url: HttpUrl
     search_query: str | None = None
     top_n: int | None = None
@@ -958,6 +963,7 @@ class RetrieveGetRequest(BaseRequestModel):
 class AnswersBodyParams(BodyParams):
     """Body parameters for POST /answers."""
 
+    metadata: dict[str, Any] | Literal[""] | None = None
     task: str
     json_format: dict[str, Any] | None = None
 
@@ -1059,10 +1065,58 @@ class SearchesScrapeOptions(OlostepBaseModel):
         return {k: v for k, v in handler(self).items() if v is not None}
 
 
+_SearchFilterText = Annotated[str, Field(min_length=1, strict=True)]
+_MAX_SAFE_SEARCH_INTEGER = 9_007_199_254_740_991
+_SearchNonNegative = Annotated[int, Field(ge=0, le=_MAX_SAFE_SEARCH_INTEGER, strict=True)]
+_SearchPositive = Annotated[int, Field(ge=1, le=_MAX_SAFE_SEARCH_INTEGER, strict=True)]
+
+
+@with_config(ConfigDict(extra="allow"))
+class SearchPeopleParameters(TypedDict, total=False):
+    name: _SearchFilterText
+    job_title: _SearchFilterText
+    location: _SearchFilterText
+    years_of_experience: _SearchNonNegative
+    current_employer: _SearchFilterText
+
+
+@with_config(ConfigDict(extra="allow"))
+class SearchCompanyParameters(TypedDict, total=False):
+    name: _SearchFilterText
+    location: _SearchFilterText
+    size: _SearchPositive
+    revenue_usd: _SearchNonNegative
+
+
+@with_config(ConfigDict(extra="allow"))
+class SearchAnyCategory(TypedDict):
+    type: Literal["any"]
+
+
+@with_config(ConfigDict(extra="allow"))
+class SearchPeopleCategory(TypedDict):
+    type: Literal["people"]
+    parameters: NotRequired[SearchPeopleParameters]
+
+
+@with_config(ConfigDict(extra="allow"))
+class SearchCompanyCategory(TypedDict):
+    type: Literal["companies"]
+    parameters: NotRequired[SearchCompanyParameters]
+
+
+SearchCategory = Annotated[
+    SearchAnyCategory | SearchPeopleCategory | SearchCompanyCategory,
+    Field(discriminator="type"),
+]
+
+
 class SearchesBodyParams(BodyParams):
     """Body parameters for POST /searches."""
 
-    query: str
+    metadata: dict[str, Any] | Literal[""] | None = None
+    query: str | None = None
+    category: SearchCategory | None = None
     limit: int | None = None
     include_domains: list[str] | None = None
     exclude_domains: list[str] | None = None
@@ -1070,10 +1124,16 @@ class SearchesBodyParams(BodyParams):
 
     @field_validator("query")
     @classmethod
-    def validate_query(cls, v: str) -> str:
-        if not v.strip():
+    def validate_query(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
             raise ValueError("query must be a non-empty string")
         return v
+
+    @model_validator(mode="after")
+    def require_search_input(self) -> SearchesBodyParams:
+        if self.query is None and self.category is None:
+            raise ValueError("query is required when category is omitted")
+        return self
 
     @field_validator("limit")
     @classmethod

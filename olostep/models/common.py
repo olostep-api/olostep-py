@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator, Literal, TypeAlias
 
 import pycountry
+
+MetadataValue: TypeAlias = str | int | float | bool
+MetadataInput: TypeAlias = dict[str, MetadataValue] | Literal[""] | None
+MetadataUpdateInput: TypeAlias = dict[str, MetadataValue | None] | Literal[""] | None
 
 if TYPE_CHECKING:
     from pydantic import GetCoreSchemaHandler

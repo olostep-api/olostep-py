@@ -17,10 +17,20 @@ from .frontend.client_state import (
     MonitorResult,
     ScrapeResult,
     Sitemap,
+    WebhookDeleteResult,
+    WebhookDeliveryListResult,
+    WebhookDeliveryResult,
+    WebhookListResult,
+    WebhookResult,
 )
 
 # Type system
-from .models.common import Country
+from .models.common import (
+    Country,
+    MetadataInput,
+    MetadataUpdateInput,
+    MetadataValue,
+)
 from .models.request import (
     ClickAction,
     FillInputAction,
@@ -32,6 +42,7 @@ from .models.request import (
     ScrapeStorage,
     ScreenSize,
     ScrollAction,
+    SearchCategory,
     Transformer,
     WaitAction,
 )
@@ -59,6 +70,11 @@ __all__ = [
     "Crawl",
     "CrawlInfo",
     "Sitemap",
+    "WebhookResult",
+    "WebhookDeleteResult",
+    "WebhookDeliveryResult",
+    "WebhookDeliveryListResult",
+    "WebhookListResult",
     "MonitorResult",
     "MonitorListResult",
     "MonitorEventResult",
@@ -66,6 +82,9 @@ __all__ = [
     # Types
     "Format",
     "Country",
+    "MetadataValue",
+    "MetadataInput",
+    "MetadataUpdateInput",
     "RetrieveFormat",
     "WaitAction",
     "ClickAction",
@@ -76,6 +95,7 @@ __all__ = [
     "LinksOnPage",
     "ScrapeStorage",
     "ScreenSize",
+    "SearchCategory",
     "Transformer",
     # Error classes
     *_error_classes,

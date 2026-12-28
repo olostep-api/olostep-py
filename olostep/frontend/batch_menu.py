@@ -4,10 +4,10 @@ Batch processing operations with rich IDE support and elegant pagination.
 
 from __future__ import annotations
 
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
 
 from .._log import get_logger
-from ..backend.api_endpoints import BATCH_INFO, BATCH_START
+from ..backend.api_endpoints import BATCH_INFO, BATCH_START, BATCH_UPDATE_METADATA
 from ..backend.caller import EndpointCaller
 from ..frontend.client_state import Batch, BatchInfo, BatchItemResult
 from ..frontend.input_coersion import (
@@ -15,7 +15,7 @@ from ..frontend.input_coersion import (
     coerce_to_batch_items,
     coerce_to_key_in_dict,
 )
-from ..models.common import Country
+from ..models.common import Country, MetadataUpdateInput
 from ..models.request import BatchItem, LinksOnPage, Parser
 from ..models.response import BatchCreateResponse, BatchInfoResponse
 
@@ -41,6 +41,7 @@ class BatchMenu:
         country: Country | str | None = None,
         parser: Parser | dict[str, Any] | str | None = None,
         links_on_page: LinksOnPage | dict[str, Any] | None = None,
+        metadata: dict[str, Any] | Literal[""] | None = None,
         validate_request: bool | None = None,
     ) -> Batch:
         """Create new a batch processing operation. Supports rich type hints and smart input coercion.
@@ -58,6 +59,7 @@ class BatchMenu:
                 dictionary with parser config, or parser ID string.
             links_on_page: Configuration for extracting links from pages. Can be a
                 LinksOnPage object or dictionary with link extraction settings.
+            metadata: Custom key/value labels for this batch.
             validate_request: Override the global validation setting for this request.
                 If None, uses the instance's default validation setting.
 
@@ -89,12 +91,14 @@ class BatchMenu:
             )
         """
 
-        body_params = {
+        body_params: dict[str, Any] = {
             "items": coerce_to_batch_items(urls),
             "country": coerce_country(country),
             "parser": coerce_to_key_in_dict(parser, "id"),
             "links_on_page": links_on_page,
         }
+        if metadata is not None:
+            body_params["metadata"] = metadata
 
         # local validation setting overrides global validation setting
         validate_request = (
@@ -107,6 +111,17 @@ class BatchMenu:
         return Batch(self._caller, res)
 
     __call__ = create
+
+    async def update_metadata(
+        self, batch_id: str, metadata: MetadataUpdateInput
+    ) -> Batch:
+        """Merge or clear metadata on the batch. Pass ``None`` or ``""`` to clear."""
+        res: BatchCreateResponse = await self._caller.invoke(
+            BATCH_UPDATE_METADATA,
+            path_params={"batch_id": batch_id},
+            body_params={"metadata": metadata},
+        )
+        return Batch(self._caller, res)
 
     async def info(self, batch_id: str) -> BatchInfo:
         """Get detailed information about a batch processing operation.

@@ -12,6 +12,7 @@ from ..frontend.retrieve_menu import RetrieveMenu
 from ..frontend.scrape_menu import ScrapeMenu
 from ..frontend.searches_menu import SearchesMenu
 from ..frontend.sitemap_menu import SitemapMenu
+from ..frontend.webhook_menu import WebhookMenu
 from ..retry_strategy import RetryStrategy
 
 
@@ -97,6 +98,7 @@ class AsyncOlostep:
         self.searches = SearchesMenu(self._caller)
         self.retrieve = RetrieveMenu(self._caller)
         self.monitors = MonitorMenu(self._caller)
+        self.webhooks = WebhookMenu(self._caller)
 
     async def __aenter__(self) -> "AsyncOlostep":
         return self

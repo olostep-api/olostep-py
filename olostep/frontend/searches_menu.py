@@ -4,12 +4,14 @@ Searches operations with rich IDE support and smart input coercion.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from .._log import get_logger
-from ..backend.api_endpoints import SEARCHES_CREATE
+from ..backend.api_endpoints import SEARCHES_CREATE, SEARCHES_UPDATE_METADATA
 from ..backend.caller import EndpointCaller
 from ..frontend.client_state import SearchesResult
+from ..models.common import MetadataUpdateInput
+from ..models.request import SearchCategory
 from ..models.response import SearchesResponse
 
 logger = get_logger("frontend.searches_menu")
@@ -28,12 +30,14 @@ class SearchesMenu:
 
     async def create(
         self,
-        query: str,
+        query: str | None = None,
         *,
+        category: SearchCategory | None = None,
         limit: int | None = None,
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
         scrape_options: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | Literal[""] | None = None,
         validate_request: bool | None = None,
     ) -> SearchesResult:
         """Search the web with a natural language query.
@@ -44,7 +48,9 @@ class SearchesMenu:
         `html_content` directly into each link.
 
         Args:
-            query: The search query in natural language (e.g., "Best AEO startups").
+            query: The search query in natural language. Required when category is omitted.
+            category: Optional search category. Use ``{"type": "any"}`` for web
+                search or ``"people"`` / ``"companies"`` with optional parameters.
             limit: Maximum number of links to return after deduplication.
                 Must be between 1 and 25. Defaults to 12 server-side.
             include_domains: Restrict results to these domains. Bare hosts only.
@@ -58,6 +64,7 @@ class SearchesMenu:
                 - ``timeout``: int - 1 to 60 seconds; bounds the entire scrape
                   phase, not each individual link
 
+            metadata: Custom key/value labels for this search.
             validate_request: Override the global validation setting for this request.
 
         Returns:
@@ -84,11 +91,14 @@ class SearchesMenu:
         """
         body_params: dict[str, Any] = {
             "query": query,
+            "category": category,
             "limit": limit,
             "include_domains": include_domains,
             "exclude_domains": exclude_domains,
             "scrape_options": scrape_options,
         }
+        if metadata is not None:
+            body_params["metadata"] = metadata
 
         validate_request = (
             self._validate_request if validate_request is None else validate_request
@@ -103,6 +113,17 @@ class SearchesMenu:
         return SearchesResult(res)
 
     __call__ = create  # shorthand for create
+
+    async def update_metadata(
+        self, search_id: str, metadata: MetadataUpdateInput
+    ) -> SearchesResult:
+        """Merge or clear metadata on the search. Pass ``None`` or ``""`` to clear."""
+        res: SearchesResponse = await self._caller.invoke(
+            SEARCHES_UPDATE_METADATA,
+            path_params={"search_id": search_id},
+            body_params={"metadata": metadata},
+        )
+        return SearchesResult(res)
 
     async def get(self, search_id: str) -> SearchesResult:
         """Get an existing search result by ID.

@@ -91,6 +91,7 @@ from ..frontend.retrieve_menu import RetrieveMenu
 from ..frontend.scrape_menu import ScrapeMenu
 from ..frontend.searches_menu import SearchesMenu
 from ..frontend.sitemap_menu import SitemapMenu
+from ..frontend.webhook_menu import WebhookMenu
 from ..retry_strategy import RetryStrategy
 from .async_client import AsyncOlostep
 
@@ -126,6 +127,7 @@ class _SyncProxy:
         "retrieve": RetrieveMenu,  # Maps to RetrieveMenu async class
         "answers": AnswersMenu,  # Maps to AnswersMenu async class
         "searches": SearchesMenu,  # Maps to SearchesMenu async class
+        "webhooks": WebhookMenu,
         "monitors": MonitorMenu,  # Maps to MonitorMenu async class
     }
 
@@ -671,6 +673,7 @@ class Olostep:
         self.searches = _SyncProxy(self, "searches")
         self.retrieve = _SyncProxy(self, "retrieve")
         self.monitors = _SyncProxy(self, "monitors")
+        self.webhooks = _SyncProxy(self, "webhooks")
 
     def __dir__(self) -> list[str]:
         """
@@ -681,7 +684,7 @@ class Olostep:
         Returns:
             List of available endpoint namespaces
         """
-        return ["scrapes", "batches", "crawls", "maps", "retrieve", "answers", "searches"]
+        return list(_SyncProxy._CLASS_MAP)
 
     def close(self) -> None:
         """

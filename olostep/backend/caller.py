@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import pprint
+import uuid
 import warnings
 from typing import Any
 
@@ -36,6 +37,8 @@ from .api_endpoints import EndpointContract
 from .transport_protocol import RawAPIRequest, RawAPIResponse, Transport
 
 logger = get_logger("backend.caller")
+IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+_SEARCHES_CREATE_KEY = ("searches", "create")
 # T = TypeVar('T')
 
 
@@ -245,6 +248,7 @@ class EndpointCaller:
         path_params: dict[str, Any] | None = None,
         query_params: dict[str, Any] | None = None,
         body_params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> RawAPIRequest:
         """
         Prepare the request.
@@ -254,7 +258,7 @@ class EndpointCaller:
             url=f"{self._base_url}/{contract.formatted_path(path_params=path_params)}",
             query=query_params,
             json=body_params,
-            headers=None,
+            headers=headers,
         )
 
     def _handle_response(
@@ -378,7 +382,7 @@ class EndpointCaller:
 
     def _compress_request(
         self,
-        contract: EndpointContract,  # noqa: ARG002
+        contract: EndpointContract,
         *,
         path_params: dict[str, Any] | None = None,
         query_params: dict[str, Any] | None = None,
@@ -435,10 +439,19 @@ class EndpointCaller:
 
             return compressed
 
+        body = compress_dict(body_params or {})
+        if (
+            contract.key == _SEARCHES_CREATE_KEY
+            and body_params is not None
+            and body_params.get("category") is not None
+        ):
+            # An explicit empty parameters object belongs to the category input.
+            body["category"] = body_params["category"]
+
         return {
             "path_params": compress_dict(path_params or {}),
             "query_params": compress_dict(query_params or {}),
-            "body_params": compress_dict(body_params or {}),
+            "body_params": body,
         }
 
     async def _invoke(
@@ -448,6 +461,7 @@ class EndpointCaller:
         path_params: dict[str, Any] | None = None,
         query_params: dict[str, Any] | None = None,
         body_params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> Any:
         """
         Execute endpoint and return the parsed Pydantic response model instance.
@@ -458,7 +472,7 @@ class EndpointCaller:
         """
 
         request = self._prepare_request(
-            contract, path_params, query_params, body_params
+            contract, path_params, query_params, body_params, headers
         )
         response = await self._transport.request(request)
 
@@ -472,6 +486,8 @@ class EndpointCaller:
         path_params: dict[str, Any] | None = None,
         query_params: dict[str, Any] | None = None,
         body_params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
         validate_request: bool = True,
     ) -> Any:
         """
@@ -494,6 +510,24 @@ class EndpointCaller:
             body_params=body_params,
         )
 
+        # Resolve per-request headers once before the retry loop so retries reuse the same key.
+        request_headers = dict(headers) if headers else {}
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+                raise ValueError("idempotency_key must be a non-empty string")
+            if contract.method != "GET":
+                request_headers[IDEMPOTENCY_KEY_HEADER] = idempotency_key
+        elif (
+            contract.supports_idempotency_key
+            and contract.method != "GET"
+            and not any(
+                key.lower() == IDEMPOTENCY_KEY_HEADER.lower()
+                for key in request_headers
+            )
+        ):
+            request_headers[IDEMPOTENCY_KEY_HEADER] = str(uuid.uuid4())
+        final_headers = request_headers or None
+
         for attempt in range(self._retry_strategy.max_retries):
             logger.info(
                 f"Calling '{contract.name}' (attempt {attempt + 1}/{self._retry_strategy.max_retries})."
@@ -505,6 +539,7 @@ class EndpointCaller:
                     path_params=processed_params["path_params"],
                     query_params=processed_params["query_params"],
                     body_params=processed_params["body_params"],
+                    headers=final_headers,
                 )
             except OlostepServerError_TemporaryIssue:
                 if attempt < self._retry_strategy.max_retries - 1:

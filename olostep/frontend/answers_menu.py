@@ -4,12 +4,13 @@ Answers operations with rich IDE support and smart input coercion.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from .._log import get_logger
-from ..backend.api_endpoints import ANSWERS_CREATE
+from ..backend.api_endpoints import ANSWERS_CREATE, ANSWERS_UPDATE_METADATA
 from ..backend.caller import EndpointCaller
 from ..frontend.client_state import AnswersResult
+from ..models.common import MetadataUpdateInput
 from ..models.response import AnswersResponse
 
 logger = get_logger("frontend.answers_menu")
@@ -32,6 +33,7 @@ class AnswersMenu:
         task: str,
         *,
         json_format: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | Literal[""] | None = None,
         validate_request: bool | None = None,
     ) -> AnswersResult:
         """Generate an answer for a given task with optional JSON format specification.
@@ -43,6 +45,7 @@ class AnswersMenu:
             task: The task to be performed (e.g., "list all products on the website").
             json_format: Optional JSON schema for structured output.
                 Should be a dictionary specifying the desired format with empty values as placeholders.
+            metadata: Custom key/value labels for this answer.
             validate_request: Override the global validation setting for this request.
                 If None, uses the instance's default validation setting.
 
@@ -68,10 +71,12 @@ class AnswersMenu:
             )
             print(f"Products: {result.json_content}")
         """
-        body_params = {
+        body_params: dict[str, Any] = {
             "task": task,
             "json_format": json_format,
         }
+        if metadata is not None:
+            body_params["metadata"] = metadata
 
         # local validation setting overrides global validation setting
         validate_request = (
@@ -85,6 +90,17 @@ class AnswersMenu:
         return AnswersResult(res)
 
     __call__ = create  # shorthand for create
+
+    async def update_metadata(
+        self, answer_id: str, metadata: MetadataUpdateInput
+    ) -> AnswersResult:
+        """Merge or clear metadata on the answer. Pass ``None`` or ``""`` to clear."""
+        res: AnswersResponse = await self._caller.invoke(
+            ANSWERS_UPDATE_METADATA,
+            path_params={"answer_id": answer_id},
+            body_params={"metadata": metadata},
+        )
+        return AnswersResult(res)
 
     async def get(self, answer_id: str) -> AnswersResult:
         """Get an existing answer result by ID.

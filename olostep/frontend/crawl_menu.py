@@ -4,15 +4,16 @@ Web crawling operations with smart pagination.
 
 from __future__ import annotations
 
-from typing import AsyncIterator
+from typing import Any, AsyncIterator, Literal
 
 from pydantic import HttpUrl
 
 from .._log import get_logger
-from ..backend.api_endpoints import CRAWL_INFO, CRAWL_START
+from ..backend.api_endpoints import CRAWL_INFO, CRAWL_START, CRAWL_UPDATE_METADATA
 from ..backend.caller import EndpointCaller
 from ..frontend.client_state import Crawl, CrawlInfo, CrawlPage
 from ..frontend.input_coersion import coerce_to_list
+from ..models.common import MetadataUpdateInput
 from ..models.response import CrawlInfoResponse, CreateCrawlResponse
 
 logger = get_logger("frontend.crawl_menu")
@@ -45,6 +46,7 @@ class CrawlMenu:
         top_n: int | None = None,
         webhook_url: HttpUrl | str | None = None,
         follow_robots_txt: bool = True,
+        metadata: dict[str, Any] | Literal[""] | None = None,
         validate_request: bool | None = None,
     ) -> Crawl:
         """Create a web crawling operation with smart input coercion.
@@ -74,6 +76,7 @@ class CrawlMenu:
             webhook_url: Webhook URL for receiving notifications about crawl progress.
             follow_robots_txt: Whether to follow robots.txt rules when crawling.
                 Defaults to True. Set to False to ignore robots.txt restrictions.
+            metadata: Custom key/value labels for this crawl.
             validate_request: Override the global validation setting for this request.
                 If None, uses the instance's default validation setting.
 
@@ -112,7 +115,7 @@ class CrawlMenu:
         if url is None:
             raise ValueError("Either 'url' or 'start_url' parameter must be provided.")
 
-        body_params = {
+        body_params: dict[str, Any] = {
             "start_url": url,
             "max_pages": max_pages,
             "include_urls": coerce_to_list(include_urls),
@@ -125,6 +128,8 @@ class CrawlMenu:
             "webhook_url": webhook_url,
             "follow_robots_txt": follow_robots_txt,
         }
+        if metadata is not None:
+            body_params["metadata"] = metadata
 
         # local validation setting overrides global validation setting
         validate_request = (
@@ -138,6 +143,17 @@ class CrawlMenu:
         return Crawl(self._caller, res)
 
     __call__ = create
+
+    async def update_metadata(
+        self, crawl_id: str, metadata: MetadataUpdateInput
+    ) -> Crawl:
+        """Merge or clear metadata on the crawl. Pass ``None`` or ``""`` to clear."""
+        res: CreateCrawlResponse = await self._caller.invoke(
+            CRAWL_UPDATE_METADATA,
+            path_params={"crawl_id": crawl_id},
+            body_params={"metadata": metadata},
+        )
+        return Crawl(self._caller, res)
 
     async def info(self, crawl_id: str) -> CrawlInfo:
         """Get detailed information about a crawl operation.

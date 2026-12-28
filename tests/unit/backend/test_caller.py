@@ -221,3 +221,132 @@ class TestExtraFieldWarnings:
 
         assert isinstance(result, BatchInfoResponse)
         assert result.id == "batch_123"
+
+
+@pytest.mark.unit
+class TestIdempotencyKeyHeaders:
+    """Test Idempotency-Key generation, pass-through, retry reuse, and validation."""
+
+    @pytest.fixture
+    def mock_transport(self) -> AsyncMock:
+        transport = AsyncMock()
+        transport.max_duration = MagicMock(return_value=0.0)
+        return transport
+
+    @pytest.fixture
+    def caller(self, mock_transport: AsyncMock) -> EndpointCaller:
+        return EndpointCaller(
+            transport=mock_transport,
+            base_url="https://api.test.com",
+            api_key="test_key",
+            retry_strategy=RetryStrategy(max_retries=3, initial_delay=0.0),
+        )
+
+    @pytest.mark.asyncio
+    async def test_auto_key_reused_across_retries_and_distinct_per_call(
+        self, caller: EndpointCaller, mock_transport: AsyncMock
+    ) -> None:
+        from olostep.backend.caller import IDEMPOTENCY_KEY_HEADER
+        from olostep.errors import OlostepServerError_TemporaryIssue
+
+        class OkResponse(BaseModel):
+            ok: bool
+
+        contract = EndpointContract(
+            key=("test", "mutate"),
+            name="Test Mutate",
+            description="Mutating endpoint with idempotency support",
+            method="POST",
+            path="/mutate",
+            response_model=OkResponse,
+            supports_idempotency_key=True,
+        )
+
+        ok_response = RawAPIResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            body='{"ok": true}',
+        )
+        mock_transport.request.side_effect = [
+            OlostepServerError_TemporaryIssue(),
+            ok_response,
+            ok_response,
+        ]
+
+        first = await caller.invoke(contract, body_params={"a": 1})
+        second = await caller.invoke(contract, body_params={"a": 1})
+
+        assert first.ok is True
+        assert second.ok is True
+        assert mock_transport.request.await_count == 3
+
+        attempt_1_req = mock_transport.request.await_args_list[0].args[0]
+        attempt_2_req = mock_transport.request.await_args_list[1].args[0]
+        second_call_req = mock_transport.request.await_args_list[2].args[0]
+
+        key_1 = attempt_1_req.headers[IDEMPOTENCY_KEY_HEADER]
+        key_2 = attempt_2_req.headers[IDEMPOTENCY_KEY_HEADER]
+        key_3 = second_call_req.headers[IDEMPOTENCY_KEY_HEADER]
+        assert isinstance(key_1, str) and len(key_1) > 0
+        assert key_1 == key_2
+        assert key_3 != key_1
+
+    @pytest.mark.asyncio
+    async def test_explicit_key_forwarded_and_blank_rejected(
+        self, caller: EndpointCaller, mock_transport: AsyncMock
+    ) -> None:
+        from olostep.backend.caller import IDEMPOTENCY_KEY_HEADER
+
+        class OkResponse(BaseModel):
+            ok: bool
+
+        contract = EndpointContract(
+            key=("test", "mutate"),
+            name="Test Mutate",
+            description="Mutating endpoint with idempotency support",
+            method="POST",
+            path="/mutate",
+            response_model=OkResponse,
+            supports_idempotency_key=True,
+        )
+        mock_transport.request.return_value = RawAPIResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            body='{"ok": true}',
+        )
+
+        await caller.invoke(contract, idempotency_key="caller-key-1")
+        req = mock_transport.request.await_args.args[0]
+        assert req.headers == {IDEMPOTENCY_KEY_HEADER: "caller-key-1"}
+
+        mock_transport.request.reset_mock()
+        for bad_key in ("", "   "):
+            with pytest.raises(ValueError, match="idempotency_key"):
+                await caller.invoke(contract, idempotency_key=bad_key)
+        mock_transport.request.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_never_sent_on_get(
+        self, caller: EndpointCaller, mock_transport: AsyncMock
+    ) -> None:
+        class OkResponse(BaseModel):
+            ok: bool
+
+        contract = EndpointContract(
+            key=("test", "get"),
+            name="Test Get",
+            description="GET endpoint",
+            method="GET",
+            path="/read",
+            response_model=OkResponse,
+            supports_idempotency_key=True,
+        )
+        mock_transport.request.return_value = RawAPIResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            body='{"ok": true}',
+        )
+
+        await caller.invoke(contract)
+        req = mock_transport.request.await_args.args[0]
+        assert req.headers is None
