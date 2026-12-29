@@ -4,6 +4,14 @@ from . import errors
 from .clients.async_client import AsyncOlostep
 from .clients.sync_client import Olostep
 from .config import VERSION as __version__
+from .errors import (
+    ErrorFieldDetail,
+    ErrorResponse,
+    OlostepServerError_Conflict,
+    OlostepServerError_RateLimitExceeded,
+    OlostepServerError_ResourceGone,
+    OlostepServerError_UnprocessableEntity,
+)
 
 # Stateful result objects
 from .frontend.client_state import (
@@ -97,7 +105,13 @@ __all__ = [
     "ScreenSize",
     "SearchCategory",
     "Transformer",
-    # Error classes
+    # Error types and classes
+    "ErrorFieldDetail",
+    "ErrorResponse",
+    "OlostepServerError_Conflict",
+    "OlostepServerError_RateLimitExceeded",
+    "OlostepServerError_ResourceGone",
+    "OlostepServerError_UnprocessableEntity",
     *_error_classes,
     # Version
     "__version__",

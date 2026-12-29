@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import pprint
 import uuid
 import warnings
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -14,10 +17,13 @@ from olostep.models.common import Country
 from .._log import get_logger
 from ..config import VERSION
 from ..errors import (
+    ErrorResponse,
     OlostepClientError_RequestValidationFailed,
     OlostepClientError_ResponseValidationFailed,
     OlostepServerError_AuthFailed,
+    OlostepServerError_BaseError,
     OlostepServerError_BlacklistedDomain,
+    OlostepServerError_Conflict,
     OlostepServerError_CreditsExhausted,
     OlostepServerError_FeatureApprovalRequired,
     OlostepServerError_InternalNetworkIssue,
@@ -26,11 +32,14 @@ from ..errors import (
     OlostepServerError_NoResultInResponse,
     OlostepServerError_OutOfResources,
     OlostepServerError_ParserNotFound,
-    # OlostepRateLimitError,
+    OlostepServerError_RateLimitExceeded,
     OlostepServerError_RequestUnprocessable,
+    OlostepServerError_ResourceGone,
     OlostepServerError_ResourceNotFound,
     OlostepServerError_TemporaryIssue,
     OlostepServerError_UnknownIssue,
+    OlostepServerError_UnprocessableEntity,
+    parse_error_response,
 )
 from ..retry_strategy import RetryStrategy
 from .api_endpoints import EndpointContract
@@ -39,7 +48,49 @@ from .transport_protocol import RawAPIRequest, RawAPIResponse, Transport
 logger = get_logger("backend.caller")
 IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 _SEARCHES_CREATE_KEY = ("searches", "create")
-# T = TypeVar('T')
+_ERROR_CODE_INVALID_API_KEY = "invalid_api_key"
+_ERROR_CODE_USAGE_LIMIT_REACHED = "usage_limit_reached"
+_ERROR_CODE_CREDITS_EXHAUSTED = "credits_exhausted"
+_ERROR_CODE_ROUTE_NOT_FOUND = "route_not_found"
+_ERROR_TITLE_ROUTE_NOT_FOUND = "route not found"
+_HEADER_RETRY_AFTER = "retry-after"
+_MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+def _parse_retry_after(
+    error_response: ErrorResponse | None,
+    headers: dict[str, str] | None,
+) -> float | None:
+    if (
+        error_response is not None
+        and error_response.retry_after is not None
+        and math.isfinite(error_response.retry_after)
+        and error_response.retry_after >= 0
+    ):
+        return float(error_response.retry_after)
+    if not headers:
+        return None
+    raw_value: str | None = None
+    for key, value in headers.items():
+        if key.lower() == _HEADER_RETRY_AFTER:
+            raw_value = value
+            break
+    if raw_value is None:
+        return None
+    stripped = raw_value.strip()
+    try:
+        numeric = float(stripped)
+        if math.isfinite(numeric) and numeric >= 0:
+            return numeric
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(stripped)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max((dt - datetime.now(timezone.utc)).total_seconds(), 0.0)
+    except (TypeError, ValueError):
+        return None
 
 
 class EndpointCaller:
@@ -80,9 +131,18 @@ class EndpointCaller:
             parsed_body = body
         else:
             try:
-                parsed_body = json.loads(body)
+                loaded = json.loads(body)
+                if isinstance(loaded, dict):
+                    parsed_body = loaded
             except Exception:
                 parsed_body = None
+
+        error_response = parse_error_response(parsed_body)
+        error_message: str | None = None
+        if error_response is not None:
+            error_message = error_response.detail or error_response.title
+        elif parsed_body is not None and isinstance(parsed_body.get("message"), str):
+            error_message = parsed_body["message"]
 
         # The API has weak input validation, so we need to handle two bad requests cases as the same error.
         if response.status_code in [400, 500]:
@@ -98,33 +158,45 @@ class EndpointCaller:
                     in message.lower()
                 ):
                     raise OlostepServerError_ParserNotFound(
-                        request=request, response=response
+                        request=request,
+                        response=response,
+                        error_response=error_response,
                     )
 
             raise OlostepServerError_RequestUnprocessable(
-                request=request, response=response
+                request=request,
+                response=response,
+                error_response=error_response,
             )
 
         if response.status_code == 401:
             # Older endpoints send {"invalid_api_key": true}; newer ones send {"code": "invalid_api_key"}.
             if parsed_body and (
                 parsed_body.get("invalid_api_key") is True
-                or parsed_body.get("code") == "invalid_api_key"
+                or parsed_body.get("code") == _ERROR_CODE_INVALID_API_KEY
             ):
-                raise OlostepServerError_AuthFailed(api_key=self._api_key)
-            raise OlostepServerError_BlacklistedDomain()
+                raise OlostepServerError_AuthFailed(
+                    api_key=self._api_key,
+                    error_response=error_response,
+                )
+            raise OlostepServerError_BlacklistedDomain(error_response=error_response)
 
         if response.status_code == 402:
-            body = response.body
-
             # Special case: credit exhausted error
-            if parsed_body:
-                usage_limit_reached = parsed_body.get("usage_limit_reached", False)
-                if usage_limit_reached:
-                    message = parsed_body.get("message")
-                    raise OlostepServerError_CreditsExhausted(message=message)
+            if parsed_body and (
+                parsed_body.get("usage_limit_reached") is True
+                or parsed_body.get("code")
+                in (_ERROR_CODE_USAGE_LIMIT_REACHED, _ERROR_CODE_CREDITS_EXHAUSTED)
+            ):
+                raise OlostepServerError_CreditsExhausted(
+                    message=error_message,
+                    error_response=error_response,
+                )
             # fallback to authentication error
-            raise OlostepServerError_AuthFailed(api_key=self._api_key)
+            raise OlostepServerError_AuthFailed(
+                api_key=self._api_key,
+                error_response=error_response,
+            )
 
         if response.status_code == 403:
             # Check for invalid API endpoint error first
@@ -139,19 +211,26 @@ class EndpointCaller:
                     request.url,
                     request.method,
                     {"body": response.body, "headers": response.headers},
+                    error_response=error_response,
                 )
             else:
                 # Fallback to feature approval required error
-                raise OlostepServerError_FeatureApprovalRequired()
+                raise OlostepServerError_FeatureApprovalRequired(
+                    error_response=error_response
+                )
 
         if response.status_code == 404:
             # Unknown method/path. The API used to answer with an AWS 403 (handled above);
-            # it now sends a 404 titled "route not found" instead of e.g. "batch not found".
-            if parsed_body and parsed_body.get("title") == "route not found":
+            # it now sends a 404 titled "route not found" or coded "route_not_found".
+            if parsed_body and (
+                parsed_body.get("code") == _ERROR_CODE_ROUTE_NOT_FOUND
+                or parsed_body.get("title") == _ERROR_TITLE_ROUTE_NOT_FOUND
+            ):
                 raise OlostepServerError_InvalidEndpointCalled(
                     request.url,
                     request.method,
                     {"body": response.body, "headers": response.headers},
+                    error_response=error_response,
                 )
             # special case: not enough scraping resources available for a given (usually specific) request.
             if parsed_body and (
@@ -160,13 +239,40 @@ class EndpointCaller:
                 == "not enough resources available for the batch execution."
             ):
                 raise OlostepServerError_OutOfResources(
-                    request=request, response=response
+                    request=request,
+                    response=response,
+                    error_response=error_response,
                 )
-            # if "not_found" in response.body:
-            raise OlostepServerError_ResourceNotFound(server_response=response.body)
+            raise OlostepServerError_ResourceNotFound(
+                server_response=response.body,
+                error_response=error_response,
+            )
 
-        # if response.status_code == 429:
-        #     raise OlostepRateLimitError(status_code=response.status_code, message="Rate limit exceeded")
+        if response.status_code == 409:
+            raise OlostepServerError_Conflict(
+                message=error_message,
+                error_response=error_response,
+            )
+
+        if response.status_code == 410:
+            raise OlostepServerError_ResourceGone(
+                message=error_message,
+                error_response=error_response,
+            )
+
+        if response.status_code == 422:
+            raise OlostepServerError_UnprocessableEntity(
+                message=error_message,
+                error_response=error_response,
+            )
+
+        if response.status_code == 429:
+            retry_after = _parse_retry_after(error_response, response.headers)
+            raise OlostepServerError_RateLimitExceeded(
+                message=error_message,
+                retry_after=retry_after,
+                error_response=error_response,
+            )
 
         if response.status_code == 501:
             body = response.body
@@ -178,12 +284,14 @@ class EndpointCaller:
                 and '"max_capacity_reached":true'
                 in body.replace("'", '"').lower().replace(" ", "")
             ):
-                raise OlostepServerError_NetworkBusy()
+                raise OlostepServerError_NetworkBusy(error_response=error_response)
 
         # only obsever with crawl endpoint
         if response.status_code == 502:
             raise OlostepServerError_RequestUnprocessable(
-                request=request, response=response
+                request=request,
+                response=response,
+                error_response=error_response,
             )
 
         if response.status_code == 503:
@@ -197,12 +305,10 @@ class EndpointCaller:
                 == "not enough resources available for the batch execution."
                 and (request.json is not None and request.json.get("country") not in [c.value for c in Country])
             ):
-                # "body": {
-                #   "malformed_request": false,
-                #   "message": "Not enough resources available for the batch execution."
-                # }
                 raise OlostepServerError_RequestUnprocessable(
-                    request=request, response=response
+                    request=request,
+                    response=response,
+                    error_response=error_response,
                 )
 
             # Handle case where malformed_request is missing but message indicates invalid country
@@ -217,11 +323,10 @@ class EndpointCaller:
                 )
                 and (country is not None and country not in [c.value for c in Country])
             ):
-                # "body": {
-                #   "message": "Not enough resources available to run this batch."
-                # }
                 raise OlostepServerError_RequestUnprocessable(
-                    request=request, response=response
+                    request=request,
+                    response=response,
+                    error_response=error_response,
                 )
 
         if response.status_code == 504:
@@ -231,15 +336,20 @@ class EndpointCaller:
                 and "Network error communicating with endpoint" in response.body
             ):
                 # JSON response with network error message - transient issue that can be retried
-                raise OlostepServerError_InternalNetworkIssue()
+                raise OlostepServerError_InternalNetworkIssue(
+                    error_response=error_response
+                )
             else:
                 # HTML response or other content - true timeout that should not be retried
-                raise OlostepServerError_NoResultInResponse()
+                raise OlostepServerError_NoResultInResponse(
+                    error_response=error_response
+                )
 
         # fallback to unknown server issued error
         raise OlostepServerError_UnknownIssue(
             status_code=response.status_code,
             server_response={"body": response.body, "headers": response.headers},
+            error_response=error_response,
         )
 
     def _prepare_request(
@@ -278,7 +388,12 @@ class EndpointCaller:
         )
         if response.status_code >= 400:
             logger.debug(f"Handling error code {response.status_code}")
-            self._handle_errors(request, response)
+            try:
+                self._handle_errors(request, response)
+            except OlostepServerError_BaseError as err:
+                if err.status_code is None:
+                    err.status_code = response.status_code
+                raise
 
         # Parse JSON manually - transport returns raw text
         try:
@@ -541,9 +656,15 @@ class EndpointCaller:
                     body_params=processed_params["body_params"],
                     headers=final_headers,
                 )
-            except OlostepServerError_TemporaryIssue:
+            except OlostepServerError_TemporaryIssue as err:
                 if attempt < self._retry_strategy.max_retries - 1:
-                    delay = self._retry_strategy.calculate_delay(attempt)
+                    if (
+                        isinstance(err, OlostepServerError_RateLimitExceeded)
+                        and err.retry_after is not None
+                    ):
+                        delay = min(max(err.retry_after, 0.0), _MAX_RETRY_AFTER_SECONDS)
+                    else:
+                        delay = self._retry_strategy.calculate_delay(attempt)
                     logger.debug(f"Temporary issue, retrying in {delay:.2f}s")
                     await asyncio.sleep(delay)
                     continue
